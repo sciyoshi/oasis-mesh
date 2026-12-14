@@ -80,13 +80,27 @@ The source repository includes three guides in `docs/`.
 
 ## Development
 
-The test environment uses Python 3.14.2 or later on Linux and Home Assistant Core 2026.12.2. The tests use synthetic accounts and simulated devices.
+Use **uv** from the repository root. The development environment uses Python 3.14 (3.14.2 or later) on Linux and Home Assistant Core 2026.12.2. The tests use synthetic accounts and simulated devices.
 
 ```sh
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements-ha-test.txt
-.venv/bin/python -m pytest -q tests
-python3 build_ha.py
+uv sync --locked
+uv run ruff format --check
+uv run ruff check
+uv run ty check
+uv run pytest
+uv run python build_ha.py
+```
+
+Ruff checks formatting, imports and function annotations. Use `uv run ruff format` to apply formatting. ty checks the integration, tests and build script, and treats warnings as failures. Commit `uv.lock` alongside dependency changes in `pyproject.toml`.
+
+On NixOS with the default stub loader, the Linux wheels for Ruff and ty may need a local interpreter path. If either tool fails to start, run the following after syncing the environment. This changes only the executables in `.venv`.
+
+```sh
+uv sync --locked --reinstall-package ruff --reinstall-package ty --link-mode copy
+nix shell nixpkgs#patchelf -c patchelf \
+  --set-interpreter "$(nix eval --raw nixpkgs#stdenv.cc.bintools.dynamicLinker)" \
+  --set-rpath "$(nix eval --raw nixpkgs#stdenv.cc.cc.lib.outPath)/lib" \
+  .venv/bin/ruff .venv/bin/ty
 ```
 
 The build writes a versioned ZIP to `dist/`. It includes the component and the installation guide.

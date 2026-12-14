@@ -3,10 +3,14 @@
 import asyncio
 import json
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import ClientSession
+from bleak import BleakClient, BleakGATTCharacteristic
 from homeassistant import bootstrap, config_entries, core, loader
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
@@ -14,12 +18,13 @@ from homeassistant.setup import async_setup_component
 from custom_components.oasis_mesh.api import Account, AuthError, CloudError
 from custom_components.oasis_mesh.inventory import discover
 from custom_components.oasis_mesh.mesh import Mesh, commands, mac, power
+from custom_components.oasis_mesh.models import RawRecord
 from custom_components.oasis_mesh.transport import Link, LinkError, allocate, frames
 
 DOMAIN = "oasis_mesh"
 
 
-def fixtures():
+def fixtures() -> tuple[RawRecord, list[RawRecord]]:
     mesh = {
         "netKeys": [{"index": 0, "key": bytes(range(16)).hex()}],
         "appKeys": [{"boundNetKey": 0, "index": 0, "key": bytes(range(16, 32)).hex()}],
@@ -86,7 +91,7 @@ def fixtures():
     return group, nodes
 
 
-async def smoke(path):
+async def smoke(path: Path) -> None:
     hass = core.HomeAssistant(str(path))
     hass.config.skip_pip = True
     loader.async_setup(hass)
@@ -97,8 +102,17 @@ async def smoke(path):
     hass.config.components.add("bluetooth")
     assert await async_setup_component(hass, "light", {})
     g, n = fixtures()
+    # A cloud-only light in the same home has no corresponding Mesh address.
+    g["nodes"] = [{"id": "node3"}]
+    n.append(
+        {
+            "id": "node3",
+            "config": {"devices": [{"name": "Desk"}]},
+            "params": {"Desk": {"Power": True, "Brightness": 25.5}},
+        }
+    )
 
-    async def login(self, password):
+    async def login(self: Account, password: str) -> None:
         assert password == "test-only"
         self.refresh = "test-refresh"
 
@@ -107,7 +121,7 @@ async def smoke(path):
         patch("custom_components.oasis_mesh.config_flow.async_get_clientsession"),
         patch.object(Account, "login", login),
         patch.object(Account, "groups", AsyncMock(return_value=[g])),
-        patch.object(Account, "nodes", AsyncMock(return_value=n)),
+        patch.object(Account, "nodes", AsyncMock(return_value=n)) as nodes,
         patch.object(Account, "write", AsyncMock()) as write,
         patch.object(Link, "send", AsyncMock()) as send,
     ):
@@ -123,12 +137,22 @@ async def smoke(path):
         await hass.async_block_till_done()
         assert entry.state == config_entries.ConfigEntryState.LOADED
         states = hass.states.async_all("light")
-        assert len(states) == 2 and all(s.state == "on" for s in states)
+        assert len(states) == 3 and all(s.state == "on" for s in states)
+        desk = next(s for s in states if not s.attributes["mesh_mapped"])
+        assert desk.attributes["brightness"] == 65
         for light in states:
+            if light.entity_id == desk.entity_id:
+                continue
             assert "color_temp" in light.attributes["supported_color_modes"]
             assert light.attributes["min_color_temp_kelvin"] == 2000
             assert light.attributes["max_color_temp_kelvin"] == 4000
         eid = next(s.entity_id for s in states if "0001" in s.entity_id)
+
+        def current() -> core.State:
+            state = hass.states.get(eid)
+            assert state is not None
+            return state
+
         for brightness, percent, kelvin in (
             (1, 1, 2000),
             (128, 50, 3000),
@@ -144,19 +168,20 @@ async def smoke(path):
                 },
                 blocking=True,
             )
+            assert send.await_args is not None
             assert send.await_args.args[1] == {
                 "power": True,
                 "brightness": percent,
                 "kelvin": kelvin,
             }
-            assert hass.states.get(eid).attributes["color_temp_kelvin"] == kelvin
+            assert current().attributes["color_temp_kelvin"] == kelvin
         send.reset_mock()
         await hass.services.async_call(
             "light", "turn_off", {"entity_id": eid}, blocking=True
         )
         send.assert_awaited_once()
         write.assert_not_called()
-        assert hass.states.get(eid).state == "off"
+        assert current().state == "off"
         send.side_effect = LinkError()
         await hass.services.async_call(
             "light",
@@ -167,19 +192,20 @@ async def smoke(path):
         write.assert_awaited_once_with(
             "node1", "Light", {"Power": True, "Brightness": 50, "CCT": 3000}
         )
-        assert hass.states.get(eid).attributes["last_transport"] == "rainmaker"
+        assert current().attributes["last_transport"] == "rainmaker"
         # Local-only mode must survive a cold reload and never use the fallback.
         write.reset_mock()
-        Account.nodes.reset_mock()
-        Account.nodes.side_effect = CloudError()
+        nodes.reset_mock()
+        nodes.side_effect = CloudError()
         opts = hass.config_entries.options
         form = await opts.async_init(entry.entry_id)
         result = await opts.async_configure(form["flow_id"], {"policy": "local"})
         assert result["type"] == "create_entry"
         await hass.async_block_till_done()
         assert entry.runtime_data.policy == "local"
+        assert hass.states.is_state(desk.entity_id, "unavailable")
         await entry.runtime_data.async_refresh()
-        Account.nodes.assert_not_called()
+        nodes.assert_not_called()
         with pytest.raises(HomeAssistantError):
             await hass.services.async_call(
                 "light", "turn_off", {"entity_id": eid}, blocking=True
@@ -189,17 +215,20 @@ async def smoke(path):
         await hass.services.async_call(
             "light", "turn_on", {"entity_id": eid}, blocking=True
         )
-        assert hass.states.get(eid).attributes["last_transport"] == "bluetooth"
+        assert current().attributes["last_transport"] == "bluetooth"
         # Force another cold start with the cloud unavailable and the default policy.
         hass.config_entries.async_update_entry(entry, options={"policy": "fallback"})
         await hass.async_block_till_done()
         assert entry.state == config_entries.ConfigEntryState.LOADED
         assert entry.runtime_data.policy == "fallback"
+        assert hass.states.is_state(desk.entity_id, "unavailable")
         await hass.services.async_call(
             "light", "turn_off", {"entity_id": eid}, blocking=True
         )
-        assert hass.states.get(eid).state == "off"
-        Account.nodes.side_effect = None
+        assert current().state == "off"
+        nodes.side_effect = None
+        await entry.runtime_data.async_refresh()
+        assert hass.states.is_state(desk.entity_id, "on")
         for source in ("reconfigure", "reauth"):
             form = await flow.async_init(
                 DOMAIN, context={"source": source, "entry_id": entry.entry_id}
@@ -216,7 +245,7 @@ async def smoke(path):
     await hass.async_stop(force=True)
 
 
-def test_ha():
+def test_ha() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp)
         (path / "custom_components").symlink_to(
@@ -225,7 +254,7 @@ def test_ha():
         asyncio.run(smoke(path))
 
 
-def test_inventory_join():
+def test_inventory_join() -> None:
     g, n = fixtures()
     data = discover(g, n)
     a, b = data["lights"]
@@ -236,7 +265,7 @@ def test_inventory_join():
     assert "node" not in discover(g, n)["lights"][0]
 
 
-def test_replay_guard(tmp_path):
+def test_replay_guard(tmp_path: Path) -> None:
     db = tmp_path / "state.sqlite"
     source, start = allocate(db, b"network", [[1, 1024]], 2, 3)
     assert source > 1024 and start == 0
@@ -247,7 +276,7 @@ def test_replay_guard(tmp_path):
         allocate(db, b"network", [[source, source]], 2, 1)
 
 
-def test_wire():
+def test_wire() -> None:
     net = Mesh(bytes(range(16)), bytes(range(16, 32)))
     pdu = net.packet(256, 2, 0x1234, 0, power(True))
     assert pdu.hex() == "1cc8ea83a6760de41c10675036d1290e32997b7294de"
@@ -263,9 +292,11 @@ def test_wire():
     ]
 
 
-def test_auth_and_write():
-    async def run():
-        api = Account(None, "demo@example.invalid", refresh="saved")
+def test_auth_and_write() -> None:
+    async def run() -> None:
+        api = Account(
+            MagicMock(spec=ClientSession), "demo@example.invalid", refresh="saved"
+        )
         api._request = AsyncMock(
             side_effect=[
                 {"accesstoken": "new"},
@@ -297,25 +328,33 @@ def test_auth_and_write():
     asyncio.run(run())
 
 
-def test_real_sender_fake_bluetooth(tmp_path):
-    from types import SimpleNamespace
+@pytest.mark.parametrize("response", [None, {}, {"node_details": [None]}])
+def test_invalid_node_response(response: object) -> None:
+    async def run() -> None:
+        api = Account(MagicMock(spec=ClientSession), "demo@example.invalid")
+        with (
+            patch.object(api, "_call", AsyncMock(return_value=response)),
+            pytest.raises(CloudError),
+        ):
+            await api.nodes()
 
+    asyncio.run(run())
+
+
+def test_real_sender_fake_bluetooth(tmp_path: Path) -> None:
     from bleak.exc import BleakError
 
     from custom_components.oasis_mesh.transport import DATA_IN, PROXY
 
-    async def run():
+    async def run() -> None:
         g, n = fixtures()
         inventory = discover(g, n)
-        hass = SimpleNamespace(
-            loop=asyncio.get_running_loop(),
-            config=SimpleNamespace(path=lambda *args: tmp_path / "seq"),
-            async_add_executor_job=asyncio.to_thread,
-        )
+        hass = core.HomeAssistant(str(tmp_path))
+        (tmp_path / ".storage").mkdir(exist_ok=True)
         link = Link(hass, inventory)
         target = inventory["lights"][0]
 
-        def info(address, name):
+        def info(address: str, name: str) -> SimpleNamespace:
             return SimpleNamespace(
                 name=name,
                 rssi=-50,
@@ -328,12 +367,16 @@ def test_real_sender_fake_bluetooth(tmp_path):
         fields = b"\0" + link.mesh.network_id + bytes(4)
         beacon = b"\1" + fields + mac(link.mesh.beacon_key, fields)[:8]
 
-        async def start(char, cb):
-            cb(None, b"\x41" + beacon[:19])
-            cb(None, b"\xc1" + beacon[19:])
+        async def start(
+            char: str, cb: Callable[[BleakGATTCharacteristic, bytearray], None]
+        ) -> None:
+            characteristic = MagicMock(spec=BleakGATTCharacteristic)
+            cb(characteristic, bytearray(b"\x41" + beacon[:19]))
+            cb(characteristic, bytearray(b"\xc1" + beacon[19:]))
 
-        def client(address):
-            return SimpleNamespace(
+        def client(address: str) -> MagicMock:
+            return MagicMock(
+                spec=BleakClient,
                 address=address,
                 is_connected=True,
                 start_notify=start,
@@ -367,35 +410,37 @@ def test_real_sender_fake_bluetooth(tmp_path):
             await link.close()
             ok.disconnect.assert_awaited_once()
             assert link.timer is None
+        await hass.async_stop(force=True)
 
     asyncio.run(run())
 
 
-def test_expired_login_and_cloud_failure():
-    from types import SimpleNamespace
-
+def test_expired_login_and_cloud_failure() -> None:
     from custom_components.oasis_mesh import Hub
 
-    async def run():
+    async def run() -> None:
         hub = object.__new__(Hub)
-        hub.entry = SimpleNamespace(async_start_reauth=lambda _: started.append(True))
-        hub.hass = None
+        entry = MagicMock(spec=config_entries.ConfigEntry)
+        hub.entry = entry
+        hub.hass = MagicMock(spec=core.HomeAssistant)
         hub.expired = False
         hub.data = {}
         hub.sent = {}
         hub.policy = "mirror"
         hub.lock = asyncio.Lock()
-        hub.link = AsyncMock()
-        hub.api = AsyncMock()
-        hub.api.write.side_effect = AuthError()
-        started = []
+        link = AsyncMock(spec=Link)
+        api = AsyncMock(spec=Account)
+        hub.link = link
+        hub.api = api
+        api.write.side_effect = AuthError()
         g, n = fixtures()
         light = discover(g, n)["lights"][0]
         assert await hub.send(light, {"power": True}) == "bluetooth"
-        assert started and hub.expired
-        hub.link.send.side_effect = LinkError()
+        entry.async_start_reauth.assert_called_once_with(hub.hass)
+        assert hub.expired
+        link.send.side_effect = LinkError()
         with pytest.raises(HomeAssistantError):
             await hub.send(light, {"power": False})
-        assert hub.api.write.await_count == 1
+        api.write.assert_awaited_once()
 
     asyncio.run(run())

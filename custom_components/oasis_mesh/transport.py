@@ -4,14 +4,18 @@ import asyncio
 import secrets
 import sqlite3
 import time
+from collections.abc import Iterator
 from contextlib import suppress
+from pathlib import Path
 
-from bleak import BleakClient
+from bleak import BleakClient, BleakGATTCharacteristic
 from bleak.exc import BleakError
 from bleak_retry_connector import establish_connection
 from homeassistant.components import bluetooth
+from homeassistant.core import HomeAssistant
 
 from .mesh import Mesh, commands
+from .models import Inventory, Lamp, LightState
 
 PROXY = "00001828-0000-1000-8000-00805f9b34fb"
 DATA_IN = "00002add-0000-1000-8000-00805f9b34fb"
@@ -22,7 +26,9 @@ class LinkError(Exception):
     """No usable authenticated BLE route."""
 
 
-def allocate(path, network, reserved, iv, count):
+def allocate(
+    path: str | Path, network: bytes, reserved: list[list[int]], iv: int, count: int
+) -> tuple[int, int]:
     """Commit before transmitting. Counter gaps are safe and intentional."""
     db = sqlite3.connect(path, isolation_level=None)
     try:
@@ -61,7 +67,7 @@ def allocate(path, network, reserved, iv, count):
         db.close()
 
 
-def frames(packet):
+def frames(packet: bytes) -> Iterator[bytes]:
     if len(packet) <= 19:
         yield b"\0" + packet
         return
@@ -71,7 +77,7 @@ def frames(packet):
 
 
 class Link:
-    def __init__(self, hass, inventory):
+    def __init__(self, hass: HomeAssistant, inventory: Inventory) -> None:
         self.hass = hass
         self.mesh = Mesh(
             bytes.fromhex(inventory["net"]), bytes.fromhex(inventory["app"])
@@ -80,12 +86,14 @@ class Link:
         self.names = {x["name"] for x in inventory["lights"] if x["name"]}
         self.db = hass.config.path(".storage", "oasis_mesh_sequences.sqlite")
         self.lock = asyncio.Lock()
-        self.client = None
-        self.iv = None
-        self.timer = None
+        self.client: BleakClient | None = None
+        self.iv: int | None = None
+        self.timer: asyncio.TimerHandle | None = None
         self.closed = False
 
-    def candidates(self, preferred):
+    def candidates(
+        self, preferred: str | None
+    ) -> list[bluetooth.BluetoothServiceInfoBleak]:
         target = b"\0" + self.mesh.network_id
         found = [
             info
@@ -98,7 +106,7 @@ class Link:
             found, key=lambda info: (info.name == preferred, info.rssi), reverse=True
         )
 
-    async def disconnect(self):
+    async def disconnect(self) -> None:
         if self.timer:
             self.timer.cancel()
             self.timer = None
@@ -109,21 +117,21 @@ class Link:
                 async with asyncio.timeout(3):
                     await client.disconnect()
 
-    async def close(self):
+    async def close(self) -> None:
         self.closed = True
         async with self.lock:
             await self.disconnect()
 
-    async def idle(self):
+    async def idle(self) -> None:
         async with self.lock:
             if self.timer and self.timer.when() <= self.hass.loop.time():
                 await self.disconnect()
 
-    async def connect(self, info):
-        ready = asyncio.get_running_loop().create_future()
-        partial = None
+    async def connect(self, info: bluetooth.BluetoothServiceInfoBleak) -> None:
+        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        partial: bytes | None = None
 
-        def notify(_, value):
+        def notify(_: BleakGATTCharacteristic, value: bytearray) -> None:
             nonlocal partial
             if not value or value[0] & 63 != 1 or ready.done():
                 return
@@ -156,8 +164,9 @@ class Link:
         await self.client.start_notify(DATA_OUT, notify)
         self.iv = await ready
 
-    async def send(self, lamp, state):
-        if not lamp["address"]:
+    async def send(self, lamp: Lamp, state: LightState) -> None:
+        dest = lamp["address"]
+        if not dest:
             raise LinkError
         async with self.lock:
             if self.closed:
@@ -167,7 +176,7 @@ class Link:
                 self.timer = None
             try:
                 async with asyncio.timeout(19):
-                    await self._send(lamp, state)
+                    await self._send(lamp["name"], dest, state)
                 self.timer = self.hass.loop.call_later(
                     25, lambda: self.hass.async_create_task(self.idle())
                 )
@@ -185,7 +194,7 @@ class Link:
                 await self.disconnect()
                 raise
 
-    async def _send(self, lamp, state):
+    async def _send(self, preferred: str | None, dest: int, state: LightState) -> None:
         failed = set()
         for attempt in range(2):
             try:
@@ -194,7 +203,7 @@ class Link:
                     info = next(
                         (
                             i
-                            for i in self.candidates(lamp["name"])
+                            for i in self.candidates(preferred)
                             if i.address not in failed
                         ),
                         None,
@@ -204,21 +213,22 @@ class Link:
                     failed.add(info.address)
                     async with asyncio.timeout(8):
                         await self.connect(info)
+                client, iv = self.client, self.iv
+                if client is None or iv is None:
+                    raise LinkError
                 messages = commands(state, int(time.time())) * 3
                 src, start = await self.hass.async_add_executor_job(
                     allocate,
                     self.db,
                     self.mesh.network_id,
                     self.reserved,
-                    self.iv,
+                    iv,
                     len(messages),
                 )
                 for seq, access in enumerate(messages, start):
-                    packet = self.mesh.packet(
-                        src, lamp["address"], seq, self.iv, access
-                    )
+                    packet = self.mesh.packet(src, dest, seq, iv, access)
                     for part in frames(packet):
-                        await self.client.write_gatt_char(DATA_IN, part, response=False)
+                        await client.write_gatt_char(DATA_IN, part, response=False)
                     await asyncio.sleep(0.35 if len(messages) == 3 else 0.11)
                 return
             except (TimeoutError, BleakError, OSError, LinkError):

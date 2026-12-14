@@ -2,8 +2,11 @@
 
 import asyncio
 import time
+from collections.abc import Callable
 
 import aiohttp
+
+from .models import RawRecord
 
 BASE = "https://0sb7eb48mj.execute-api.us-east-1.amazonaws.com/dev/v1"
 
@@ -17,16 +20,24 @@ class AuthError(CloudError):
 
 
 class Account:
-    def __init__(self, session, email, refresh=None, on_refresh=None):
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        email: str,
+        refresh: str | None = None,
+        on_refresh: Callable[[str], None] | None = None,
+    ) -> None:
         self.session = session
         self.email = email
         self.refresh = refresh
         self._on_refresh = on_refresh
-        self._tokens = []
-        self._expires = 0
+        self._tokens: list[str] = []
+        self._expires = 0.0
         self._lock = asyncio.Lock()
 
-    async def _request(self, method, path, data=None, token=None):
+    async def _request(
+        self, method: str, path: str, data: object = None, token: str | None = None
+    ) -> object:
         headers = {"Authorization": token} if token else {}
         try:
             async with asyncio.timeout(12):
@@ -49,7 +60,7 @@ class Account:
         except (aiohttp.ClientError, TimeoutError, ValueError, OSError):
             raise CloudError from None
 
-    async def login(self, password=None):
+    async def login(self, password: str | None = None) -> None:
         if not password and not self.refresh:
             raise AuthError
         auth = {"password": password} if password else {"refreshtoken": self.refresh}
@@ -61,12 +72,12 @@ class Account:
         tokens = [
             result[k]
             for k in ("accesstoken", "access_token", "idtoken", "id_token")
-            if result.get(k)
+            if isinstance(result.get(k), str) and result[k]
         ]
         updated = (
             result.get("refreshtoken") or result.get("refresh_token") or self.refresh
         )
-        if not tokens or not updated:
+        if not tokens or not isinstance(updated, str) or not updated:
             raise AuthError
         if self._on_refresh and self.refresh != updated:
             self._on_refresh(updated)
@@ -74,7 +85,7 @@ class Account:
         self._tokens = [prefix + t for t in tokens for prefix in ("", "Bearer ")]
         self._expires = time.monotonic() + int(result.get("expires_in") or 3600) - 90
 
-    async def _call(self, method, path, data=None):
+    async def _call(self, method: str, path: str, data: object = None) -> object:
         async with self._lock:
             if time.monotonic() >= self._expires:
                 await self.login()
@@ -88,23 +99,28 @@ class Account:
             self._expires = 0
             raise AuthError
 
-    async def groups(self):
+    @staticmethod
+    def _records(result: object, key: str) -> list[RawRecord]:
+        records = result.get(key) if isinstance(result, dict) else None
+        if not isinstance(records, list) or not all(
+            isinstance(r, dict) for r in records
+        ):
+            raise CloudError
+        return records
+
+    async def groups(self) -> list[RawRecord]:
         result = await self._call(
             "GET", "/user/node_group?node_list=true&sub_groups=true"
         )
-        if not isinstance(result, dict) or not isinstance(result.get("groups"), list):
-            raise CloudError
-        return result["groups"]
+        return self._records(result, "groups")
 
-    async def nodes(self):
+    async def nodes(self) -> list[RawRecord]:
         result = await self._call("GET", "/user/nodes?node_details=true")
-        if not isinstance(result, dict) or not isinstance(
-            result.get("node_details"), list
-        ):
-            raise CloudError
-        return result["node_details"]
+        return self._records(result, "node_details")
 
-    async def write(self, node, device, params):
+    async def write(
+        self, node: str, device: str, params: dict[str, int | bool]
+    ) -> None:
         result = await self._call(
             "PUT",
             "/user/nodes/params",

@@ -6,23 +6,25 @@ from cryptography.hazmat.primitives import cmac
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 
+from .models import LightState
 
-def mac(key, data):
+
+def mac(key: bytes, data: bytes) -> bytes:
     c = cmac.CMAC(algorithms.AES(key))
     c.update(data)
     return c.finalize()
 
 
-def salt(tag, key):
+def salt(tag: bytes, key: bytes) -> bytes:
     return mac(mac(bytes(16), tag), key)
 
 
-def uint(n, size):
+def uint(n: int, size: int) -> bytes:
     return n.to_bytes(size, "big")
 
 
 class Mesh:
-    def __init__(self, net, app):
+    def __init__(self, net: bytes, app: bytes) -> None:
         if len(net) != 16 or len(app) != 16:
             raise ValueError("Mesh requires 128-bit keys")
         self.network_id = mac(salt(b"smk3", net), b"id64\x01")[-8:]
@@ -35,7 +37,7 @@ class Mesh:
         self.aid = mac(salt(b"smk4", app), b"id6\x01")[-1] & 63
         self.app = app
 
-    def beacon(self, data):
+    def beacon(self, data: bytes) -> int | None:
         """Authenticate the subnet and read its current IV index. Reject transitions."""
         if len(data) != 22 or data[0] != 1 or data[2:10] != self.network_id:
             return None
@@ -45,12 +47,20 @@ class Mesh:
             raise ValueError("IV update or key refresh in progress")
         return int.from_bytes(data[10:14], "big")
 
-    def mask(self, header, iv, encrypted):
+    def mask(self, header: bytes, iv: int, encrypted: bytes) -> bytes:
         ctx = Cipher(algorithms.AES(self.privacy), modes.ECB()).encryptor()
         block = ctx.update(bytes(5) + uint(iv, 4) + encrypted[:7]) + ctx.finalize()
-        return bytes(a ^ b for a, b in zip(header, block))
+        return bytes(a ^ b for a, b in zip(header, block, strict=False))
 
-    def packet(self, source, dest, sequence, iv, access, ttl=5):
+    def packet(
+        self,
+        source: int,
+        dest: int,
+        sequence: int,
+        iv: int,
+        access: bytes,
+        ttl: int = 5,
+    ) -> bytes:
         if not 1 <= source < 0x8000 or not (
             1 <= dest < 0x8000 or 0xC000 <= dest <= 0xFEFF
         ):
@@ -68,11 +78,11 @@ class Mesh:
         return bytes([((iv & 1) << 7) | self.nid]) + self.mask(header, iv, enc) + enc
 
 
-def power(on):
+def power(on: bool) -> bytes:
     return bytes([0xC3, 0xE5, 2, int(on)])
 
 
-def commands(state, now):
+def commands(state: LightState, now: int) -> list[bytes]:
     """Explicit power, white mode/kelvin and brightness. No provisioning commands."""
     result = [power(state["power"])]
     if not state["power"]:

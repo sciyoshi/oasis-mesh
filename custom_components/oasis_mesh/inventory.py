@@ -2,11 +2,13 @@
 
 import hashlib
 import json
+from collections.abc import Iterator
 
 from .mesh import Mesh
+from .models import CloudLight, Inventory, Lamp, RawRecord
 
 
-def obj(value):
+def obj(value: object) -> RawRecord:
     for _ in range(3):
         if isinstance(value, dict):
             return value
@@ -16,11 +18,11 @@ def obj(value):
     return {}
 
 
-def addr(value):
+def addr(value: str | int) -> int:
     return int(value, 16) if isinstance(value, str) else value
 
 
-def homes(groups):
+def homes(groups: list[RawRecord]) -> dict[str, RawRecord]:
     return {
         g["group_id"]: g
         for g in groups
@@ -28,28 +30,27 @@ def homes(groups):
     }
 
 
-def node_id(node):
+def node_id(node: RawRecord) -> str | None:
     return node.get("id") or node.get("node_id")
 
 
-def cloud_lights(nodes):
+def cloud_lights(nodes: list[RawRecord]) -> Iterator[CloudLight]:
     for node in nodes:
+        identity = node_id(node)
+        if not identity:
+            continue
         config = node.get("config") or {}
         info = config.get("info") or {}
         params = node.get("params") or {}
         for dev in config.get("devices") or []:
             name = dev.get("name")
-            if (
-                not name
-                or not node_id(node)
-                or dev.get("type") not in (None, "esp.device.lightbulb")
-            ):
+            if not name or dev.get("type") not in (None, "esp.device.lightbulb"):
                 continue
             p = params.get(name) or {}
             defs = {
                 item["name"]: item for item in dev.get("params") or [] if "name" in item
             }
-            keys = {}
+            keys: dict[str, str] = {}
             for logical, choices in (
                 ("power", ("power", "switch")),
                 ("brightness", ("brightness",)),
@@ -64,7 +65,7 @@ def cloud_lights(nodes):
             if "power" not in keys:
                 continue
             yield {
-                "node": node_id(node),
+                "node": identity,
                 "device": name,
                 "keys": keys,
                 "model": str(info.get("model") or "Oasis"),
@@ -75,13 +76,12 @@ def cloud_lights(nodes):
             }
 
 
-def members(group):
-    return {
-        node_id(n) if isinstance(n, dict) else n for n in group.get("nodes") or []
-    } - {None}
+def members(group: RawRecord) -> set[str]:
+    ids = (node_id(n) if isinstance(n, dict) else n for n in group.get("nodes") or [])
+    return {key for key in ids if isinstance(key, str)}
 
 
-def discover(group, nodes):
+def discover(group: RawRecord, nodes: list[RawRecord]) -> Inventory:
     config = obj(obj(group["custom_data"])["ble_mesh_config"])
     db = obj(config.get("mesh_data") or config.get("meshData") or config)
     (net,) = db["netKeys"]
@@ -89,8 +89,8 @@ def discover(group, nodes):
     if net["index"] != app["boundNetKey"] or net.get("phase", 0) or db.get("ivUpdate"):
         raise ValueError("Unsupported Mesh state")
     Mesh(bytes.fromhex(net["key"]), bytes.fromhex(app["key"]))
-    rooms = {}
-    node_rooms = {}
+    rooms: dict[str, str] = {}
+    node_rooms: dict[str, str | None] = {}
     for r in group.get("sub_groups") or []:
         label = r.get("group_name")
         for key in (r.get("group_id"), obj(r.get("custom_data")).get("room_id")):
@@ -108,9 +108,9 @@ def discover(group, nodes):
     ]
     metadata = config.get("device_metadata") or []
     cloud = list(cloud_lights(nodes))
-    lights = []
-    linked = set()
-    seen = set()
+    lights: list[Lamp] = []
+    linked: set[str] = set()
+    seen: set[int] = set()
     for n in db["nodes"]:
         for element in n["elements"]:
             dest = addr(n["unicastAddress"]) + element["index"]
@@ -138,10 +138,12 @@ def discover(group, nodes):
                     or (md.get("serialNumber") and md["serialNumber"] == d["serial"])
                     or name == d["mesh_name"]
                 ]
-                record = matches[0] if len(matches) == 1 else {}
+                record = matches[0] if len(matches) == 1 else None
                 if record and md.get("nodeId") and md["nodeId"] != record["node"]:
-                    record = {}
-                room = rooms.get(md.get("roomId")) or node_rooms.get(record.get("node"))
+                    record = None
+                room = rooms.get(md.get("roomId"))
+                if not room and record:
+                    room = node_rooms.get(record["node"])
                 if not room:
                     room = next(
                         (
@@ -151,8 +153,8 @@ def discover(group, nodes):
                         ),
                         None,
                     )
-                link = record.get("node")
-                if link:
+                if record:
+                    link = record["node"]
                     if link in linked:
                         raise ValueError("Conflicting cloud identities")
                     linked.add(link)
@@ -182,13 +184,14 @@ def discover(group, nodes):
     }
 
 
-def light(home, record, room, name, dest):
-    suffix = hashlib.sha256(
-        json.dumps(
-            [home, name or record["node"], None if name else record["device"]]
-        ).encode()
-    ).hexdigest()
-    model = record.get("model", "Oasis")
+def light(
+    home: str,
+    record: CloudLight | None,
+    room: str | None,
+    name: str | None,
+    dest: int | None,
+) -> Lamp:
+    model = record["model"] if record else "Oasis"
     title = (
         "Ambient"
         if "ambient" in model.lower()
@@ -196,15 +199,28 @@ def light(home, record, room, name, dest):
         if "a60" in model.lower()
         else "Light"
     )
-    return {
+    if name and dest:
+        identity = [home, name, None]
+        label = f"{room or 'Oasis'} {title} {dest:04X}"
+    elif record:
+        identity = [home, record["node"], record["device"]]
+        label = record["display"]
+    else:
+        raise ValueError("Light has no identity")
+    suffix = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+    lamp: Lamp = {
         "uid": suffix,
-        "label": f"{room or 'Oasis'} {title} {dest:04X}" if dest else record["display"],
+        "label": label,
         "room": room,
         "name": name,
         "address": dest,
-        **{
-            k: record[k]
-            for k in ("node", "device", "keys", "model", "firmware")
-            if k in record
-        },
     }
+    if record:
+        lamp.update(
+            node=record["node"],
+            device=record["device"],
+            keys=record["keys"],
+            model=record["model"],
+            firmware=record["firmware"],
+        )
+    return lamp

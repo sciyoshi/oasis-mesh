@@ -14,6 +14,7 @@ FILES = (
     "inventory.py",
     "light.py",
     "mesh.py",
+    "models.py",
     "transport.py",
     "manifest.json",
     "strings.json",
@@ -21,7 +22,7 @@ FILES = (
 )
 
 
-def build():
+def build() -> Path:
     manifest = json.loads((ROOT / COMPONENT / "manifest.json").read_text())
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)

@@ -1,41 +1,55 @@
 """Home Assistant UI setup, rediscovery, reauthentication and policy selection."""
 
-import hashlib
+from __future__ import annotations
 
-try:
-    import probatio as vol
-except ImportError:
-    import voluptuous as vol
+import hashlib
+from importlib.util import find_spec
+from typing import TYPE_CHECKING
+
 from homeassistant import config_entries
+from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import Account, AuthError, CloudError
 from .const import DOMAIN, POLICIES
 from .inventory import discover, homes
+from .models import RawRecord
+
+if TYPE_CHECKING or find_spec("probatio") is not None:
+    import probatio as vol
+else:
+    import voluptuous as vol
 
 PASSWORD = vol.Secret("password") if hasattr(vol, "Secret") else "password"
 
 
 class OasisFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
-    previous = None
+    previous: ConfigEntry | None = None
+    found: dict[str, RawRecord]
+    nodes: list[RawRecord]
+    login: dict[str, str | None]
 
     @staticmethod
     @callback
-    def async_get_options_flow(config_entry):
+    def async_get_options_flow(config_entry: ConfigEntry) -> Options:
         return Options()
 
-    async def async_step_reauth(self, entry_data):
+    async def async_step_reauth(self, entry_data: RawRecord) -> ConfigFlowResult:
         self.previous = self._get_reauth_entry()
         return await self.async_step_user()
 
-    async def async_step_reconfigure(self, user_input=None):
+    async def async_step_reconfigure(
+        self, user_input: RawRecord | None = None
+    ) -> ConfigFlowResult:
         self.previous = self._get_reconfigure_entry()
         return await self.async_step_user(user_input)
 
-    async def async_step_user(self, user_input=None):
-        errors = {}
+    async def async_step_user(
+        self, user_input: RawRecord | None = None
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
         if user_input is not None:
             email = user_input["email"].strip()
             api = Account(async_get_clientsession(self.hass), email)
@@ -70,7 +84,9 @@ class OasisFlow(config_entries.ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    async def async_step_home(self, user_input=None):
+    async def async_step_home(
+        self, user_input: RawRecord | None = None
+    ) -> ConfigFlowResult:
         if user_input is not None:
             return await self.finish(user_input["home"])
         return self.async_show_form(
@@ -87,7 +103,7 @@ class OasisFlow(config_entries.ConfigFlow, domain=DOMAIN):
             ),
         )
 
-    async def finish(self, selected):
+    async def finish(self, selected: str) -> ConfigFlowResult:
         try:
             inventory = discover(self.found[selected], self.nodes)
         except (KeyError, ValueError, TypeError, AttributeError):
@@ -110,7 +126,9 @@ class OasisFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class Options(config_entries.OptionsFlow):
-    async def async_step_init(self, user_input=None):
+    async def async_step_init(
+        self, user_input: RawRecord | None = None
+    ) -> ConfigFlowResult:
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
         return self.async_show_form(
