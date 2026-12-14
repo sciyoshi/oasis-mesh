@@ -4,6 +4,14 @@ An unofficial Home Assistant integration for Mixtiles Oasis lights. It discovers
 
 **Setup requires internet access.** Once configured, Home Assistant can restart and control lights over Bluetooth while offline. The optional Wi-Fi fallback uses Oasis's RainMaker cloud and requires internet access.
 
+## Documentation
+
+The source repository includes three guides in `docs/`.
+
+- [How the integration works](docs/README.md) follows a light from account discovery to command delivery and state updates.
+- [Protocol reference](docs/protocol.md) covers Bluetooth Mesh, the RainMaker API and a worked brightness and white temperature example.
+- [Research and validation](docs/research.md) describes the hardware tests, upstream projects and remaining unknowns.
+
 ## Installation
 
 1. Copy `custom_components/oasis_mesh` into the `custom_components` directory alongside your Home Assistant `configuration.yaml`. If you have a release ZIP, extract it into the Home Assistant configuration directory instead. Check that the file `custom_components/oasis_mesh/manifest.json` exists.
@@ -48,4 +56,4 @@ python3 build_ha.py
 
 The build writes a versioned ZIP to `dist/`. It includes the component and the installation guide.
 
-The [Oasis device map](https://github.com/malpern/oasis-lights-mac/blob/main/Research/OASIS_DEVICE_SOFTWARE_MAP.md) and [Oasis RainMaker client](https://github.com/longweekendprojects/oasis-lights) informed the command encodings and account integration.
+Thanks to [malpern](https://github.com/malpern/oasis-lights-mac) for the Oasis device map and Bluetooth Mesh reference implementation, and [longweekendprojects](https://github.com/longweekendprojects/oasis-lights) for the RainMaker client.
