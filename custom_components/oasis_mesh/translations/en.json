@@ -1,0 +1,12 @@
+{
+  "title": "Oasis Mesh",
+  "config": {
+    "step": {
+      "user": {"title":"Connect your Oasis account","description":"Use your Oasis email and password to import lights. Home Assistant will store a refresh token and Mesh keys. Bluetooth is preferred. Cloud fallback and periodic cloud state checks are enabled by default.","data":{"email":"Email","password":"Password"}},
+      "home":{"title":"Choose an Oasis home","data":{"home":"Home"}}
+    },
+    "error":{"invalid_auth":"Oasis rejected the sign-in. Use an email and password account.","cannot_connect":"Could not reach Oasis. Try again later.","invalid_inventory":"Could not read this home's Mesh inventory."},
+    "abort":{"already_configured":"This home is already configured.","no_home":"No provisioned Oasis Mesh home was found.","invalid_inventory":"No supported lights were found or this home has an unsupported Mesh configuration.","wrong_home":"This account does not contain the original home.","reauth_successful":"Account reconnected.","reconfigure_successful":"Light inventory updated."}
+  },
+  "options":{"step":{"init":{"title":"Command delivery","description":"Bluetooth writes have no delivery acknowledgment. Fallback covers detectable link errors. Mirroring sends every command to RainMaker as well. Bluetooth-only mode disables Wi-Fi-only lights.","data":{"policy":"Delivery policy"}}}}
+}

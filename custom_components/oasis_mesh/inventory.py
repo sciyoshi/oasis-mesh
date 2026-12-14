@@ -1,0 +1,210 @@
+"""Join RainMaker and vendor model records by identity. No positional matching."""
+
+import hashlib
+import json
+
+from .mesh import Mesh
+
+
+def obj(value):
+    for _ in range(3):
+        if isinstance(value, dict):
+            return value
+        if not value or not isinstance(value, str):
+            break
+        value = json.loads(value)
+    return {}
+
+
+def addr(value):
+    return int(value, 16) if isinstance(value, str) else value
+
+
+def homes(groups):
+    return {
+        g["group_id"]: g
+        for g in groups
+        if g.get("group_id") and obj(g.get("custom_data")).get("ble_mesh_config")
+    }
+
+
+def node_id(node):
+    return node.get("id") or node.get("node_id")
+
+
+def cloud_lights(nodes):
+    for node in nodes:
+        config = node.get("config") or {}
+        info = config.get("info") or {}
+        params = node.get("params") or {}
+        for dev in config.get("devices") or []:
+            name = dev.get("name")
+            if (
+                not name
+                or not node_id(node)
+                or dev.get("type") not in (None, "esp.device.lightbulb")
+            ):
+                continue
+            p = params.get(name) or {}
+            defs = {
+                item["name"]: item for item in dev.get("params") or [] if "name" in item
+            }
+            keys = {}
+            for logical, choices in (
+                ("power", ("power", "switch")),
+                ("brightness", ("brightness",)),
+                ("kelvin", ("cct", "temperature", "color_temp")),
+            ):
+                for key in defs or p:
+                    if key.lower() in choices and "write" in (
+                        defs.get(key, {}).get("properties") or ["write"]
+                    ):
+                        keys[logical] = key
+                        break
+            if "power" not in keys:
+                continue
+            yield {
+                "node": node_id(node),
+                "device": name,
+                "keys": keys,
+                "model": str(info.get("model") or "Oasis"),
+                "firmware": info.get("fw_version"),
+                "serial": p.get("Serial Number"),
+                "mesh_name": p.get("meshName"),
+                "display": p.get("Name") or name,
+            }
+
+
+def members(group):
+    return {
+        node_id(n) if isinstance(n, dict) else n for n in group.get("nodes") or []
+    } - {None}
+
+
+def discover(group, nodes):
+    config = obj(obj(group["custom_data"])["ble_mesh_config"])
+    db = obj(config.get("mesh_data") or config.get("meshData") or config)
+    (net,) = db["netKeys"]
+    (app,) = db["appKeys"]
+    if net["index"] != app["boundNetKey"] or net.get("phase", 0) or db.get("ivUpdate"):
+        raise ValueError("Unsupported Mesh state")
+    Mesh(bytes.fromhex(net["key"]), bytes.fromhex(app["key"]))
+    rooms = {}
+    node_rooms = {}
+    for r in group.get("sub_groups") or []:
+        label = r.get("group_name")
+        for key in (r.get("group_id"), obj(r.get("custom_data")).get("room_id")):
+            if key and label:
+                rooms[key] = label
+        for key in members(r):
+            node_rooms[key] = label
+    group_rooms = {
+        addr(g["address"]): rooms.get(g.get("name")) for g in db.get("groups", [])
+    }
+    reserved = [
+        [addr(r["lowAddress"]), addr(r["highAddress"])]
+        for prov in db.get("provisioners", [])
+        for r in prov.get("allocatedUnicastRange", [])
+    ]
+    metadata = config.get("device_metadata") or []
+    cloud = list(cloud_lights(nodes))
+    lights = []
+    linked = set()
+    seen = set()
+    for n in db["nodes"]:
+        for element in n["elements"]:
+            dest = addr(n["unicastAddress"]) + element["index"]
+            if dest in seen or not 0 < dest < 0x8000:
+                raise ValueError("Duplicate or invalid element")
+            seen.add(dest)
+            reserved.append([dest, dest])
+            for m in element["models"]:
+                if (
+                    n.get("excluded")
+                    or str(m["modelId"]).upper() != "02E5C00A"
+                    or app["index"] not in m.get("bind", [])
+                ):
+                    continue
+                name = n["name"]
+                if not isinstance(name, str) or not name:
+                    raise ValueError("Missing Mesh identity")
+                meta = [d for d in metadata if d.get("deviceName") == name]
+                md = meta[0] if len(meta) == 1 else {}
+                # Refuse ambiguous or conflicting destinations.
+                matches = [
+                    d
+                    for d in cloud
+                    if (md.get("nodeId") and md["nodeId"] == d["node"])
+                    or (md.get("serialNumber") and md["serialNumber"] == d["serial"])
+                    or name == d["mesh_name"]
+                ]
+                record = matches[0] if len(matches) == 1 else {}
+                if record and md.get("nodeId") and md["nodeId"] != record["node"]:
+                    record = {}
+                room = rooms.get(md.get("roomId")) or node_rooms.get(record.get("node"))
+                if not room:
+                    room = next(
+                        (
+                            group_rooms[addr(g)]
+                            for g in m.get("subscribe", [])
+                            if group_rooms.get(addr(g))
+                        ),
+                        None,
+                    )
+                link = record.get("node")
+                if link:
+                    if link in linked:
+                        raise ValueError("Conflicting cloud identities")
+                    linked.add(link)
+                lights.append(light(group["group_id"], record, room, name, dest))
+    # Only add stand-alone Wi-Fi lights when every Mesh device has a known peer.
+    if all(x.get("node") for x in lights):
+        remaining = members(group) - linked - {x.get("nodeId") for x in metadata}
+        for device in cloud:
+            if device["node"] in remaining:
+                lights.append(
+                    light(
+                        group["group_id"],
+                        device,
+                        node_rooms.get(device["node"]),
+                        None,
+                        None,
+                    )
+                )
+    if not lights or len({x["uid"] for x in lights}) != len(lights):
+        raise ValueError("Empty or ambiguous inventory")
+    return {
+        "home": group["group_id"],
+        "net": net["key"],
+        "app": app["key"],
+        "reserved": reserved,
+        "lights": lights,
+    }
+
+
+def light(home, record, room, name, dest):
+    suffix = hashlib.sha256(
+        json.dumps(
+            [home, name or record["node"], None if name else record["device"]]
+        ).encode()
+    ).hexdigest()
+    model = record.get("model", "Oasis")
+    title = (
+        "Ambient"
+        if "ambient" in model.lower()
+        else "Bulb"
+        if "a60" in model.lower()
+        else "Light"
+    )
+    return {
+        "uid": suffix,
+        "label": f"{room or 'Oasis'} {title} {dest:04X}" if dest else record["display"],
+        "room": room,
+        "name": name,
+        "address": dest,
+        **{
+            k: record[k]
+            for k in ("node", "device", "keys", "model", "firmware")
+            if k in record
+        },
+    }
