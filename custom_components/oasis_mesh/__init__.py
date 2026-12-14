@@ -1,4 +1,4 @@
-"""Oasis Mesh. Load the cached home even when RainMaker is unavailable."""
+"""Oasis. Load the cached home even when RainMaker is unavailable."""
 
 import asyncio
 import logging

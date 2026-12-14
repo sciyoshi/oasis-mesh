@@ -1,4 +1,4 @@
-# Oasis Mesh for Home Assistant
+# Oasis for Home Assistant
 
 An unofficial Home Assistant integration for Mixtiles Oasis lights. It discovers your lights through your Oasis account and controls them over Bluetooth Mesh. Supported lights expose power, brightness and white temperature from 2000 to 4000 K.
 
@@ -16,7 +16,7 @@ The source repository includes three guides in `docs/`.
 
 1. Copy `custom_components/oasis_mesh` into the `custom_components` directory alongside your Home Assistant `configuration.yaml`. If you have a release ZIP, extract it into the Home Assistant configuration directory instead. Check that the file `custom_components/oasis_mesh/manifest.json` exists.
 2. Restart Home Assistant. For local control, configure Bluetooth with a local adapter or a connectable Bluetooth proxy in range of a provisioned Oasis light.
-3. Open **Settings → Devices & services → Add integration → Oasis Mesh**. Sign in with your Oasis email and password. Select a home if prompted.
+3. Open **Settings → Devices & services → Add integration → Oasis**. Sign in with your Oasis email and password. Select a home if prompted.
 4. Check the individual lights and their suggested areas. To operate a room as a unit, create a Home Assistant light group.
 
 Use **Reconfigure** to refresh the inventory after adding, removing or moving lights in Oasis. Review any custom entity names and areas after a move.

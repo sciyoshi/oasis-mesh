@@ -1,4 +1,4 @@
-# How Oasis Mesh works
+# How Oasis works
 
 [Installation](../README.md#installation) · [Protocol reference](protocol.md) · [Research and validation](research.md)
 
@@ -41,7 +41,7 @@ flowchart TD
     H -->|No| J[Return an action error]
 ```
 
-A **Home Assistant Bluetooth proxy** extends the host's radio coverage. An **Oasis Mesh Proxy** is a light that accepts a Bluetooth connection and forwards Mesh packets. Home Assistant can reach the latter through a local radio or a connectable Bluetooth proxy. The target address inside the packet determines which light receives the command.
+A **Home Assistant Bluetooth proxy** extends the host's radio coverage. A **Bluetooth Mesh Proxy** is an Oasis light that accepts a Bluetooth connection and forwards Mesh packets. Home Assistant can reach the latter through a local radio or a connectable Bluetooth proxy. The target address inside the packet determines which light receives the command.
 
 The [transport](../custom_components/oasis_mesh/transport.py) reuses an authenticated connection for up to 25 idle seconds. When connecting, it prefers the target itself if it advertises a matching proxy, then considers signal strength. It can try a second proxy after a failure. Each new connection gets up to eight seconds to connect and authenticate within a 19-second Bluetooth send budget.
 

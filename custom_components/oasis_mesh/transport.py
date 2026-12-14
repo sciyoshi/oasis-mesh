@@ -151,7 +151,7 @@ class Link:
                 ready.set_result(iv)
 
         self.client = await establish_connection(
-            BleakClient, info.device, "Oasis Mesh", max_attempts=1
+            BleakClient, info.device, "Oasis", max_attempts=1
         )
         await self.client.start_notify(DATA_OUT, notify)
         self.iv = await ready

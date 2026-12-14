@@ -1,6 +1,6 @@
 {
   "domain": "oasis_mesh",
-  "name": "Oasis Mesh",
+  "name": "Oasis",
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["bluetooth"],

@@ -25,7 +25,7 @@ def build():
     manifest = json.loads((ROOT / COMPONENT / "manifest.json").read_text())
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
-    target = output / f"oasis_mesh-{manifest['version']}.zip"
+    target = output / f"oasis-{manifest['version']}.zip"
     with ZipFile(target, "w", compression=ZIP_DEFLATED) as archive:
         for item in FILES:
             path = COMPONENT / item

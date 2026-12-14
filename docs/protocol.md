@@ -2,7 +2,7 @@
 
 [Integration architecture](README.md) · [Research and validation](research.md)
 
-This page describes the subset implemented by Oasis Mesh 0.1.0. Hexadecimal examples use synthetic inputs. The [Bluetooth SIG Mesh Protocol](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/mshprt_v1-1-1_1761227399/MshPRT_v1.1.1/out/en/index-en.html) defines the transport and security layers. The vendor commands draw on [malpern's Oasis device map](https://github.com/malpern/oasis-lights-mac/blob/8d8662be9027d6c6463a519787cd15319e8a0474/Research/OASIS_DEVICE_SOFTWARE_MAP.md) and [our Android observations](research.md#android-power-test).
+This page describes the subset implemented by Oasis 0.1.0. Hexadecimal examples use synthetic inputs. The [Bluetooth SIG Mesh Protocol](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/mshprt_v1-1-1_1761227399/MshPRT_v1.1.1/out/en/index-en.html) defines the transport and security layers. The vendor commands draw on [malpern's Oasis device map](https://github.com/malpern/oasis-lights-mac/blob/8d8662be9027d6c6463a519787cd15319e8a0474/Research/OASIS_DEVICE_SOFTWARE_MAP.md) and [our Android observations](research.md#android-power-test).
 
 ## Bluetooth interface
 
