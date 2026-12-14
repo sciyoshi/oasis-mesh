@@ -5,7 +5,6 @@ import secrets
 import sqlite3
 import time
 from contextlib import suppress
-from pathlib import Path
 
 from bleak import BleakClient
 from bleak.exc import BleakError
@@ -23,15 +22,8 @@ class LinkError(Exception):
     """No usable authenticated BLE route."""
 
 
-def allocate(storage, network, reserved, iv, count):
+def allocate(path, network, reserved, iv, count):
     """Commit before transmitting. Counter gaps are safe and intentional."""
-    # Reuse the original SQLite file in place, including any recovery journal.
-    path = storage / "oasis_sequences.sqlite"
-    legacy = storage / "oasis_mesh_sequences.sqlite"
-    if legacy.exists():
-        if path.exists():
-            raise LinkError("Conflicting Oasis sequence databases")
-        path = legacy
     db = sqlite3.connect(path, isolation_level=None)
     try:
         db.execute("PRAGMA synchronous=FULL")
@@ -86,7 +78,7 @@ class Link:
         )
         self.reserved = inventory["reserved"]
         self.names = {x["name"] for x in inventory["lights"] if x["name"]}
-        self.storage = Path(hass.config.path(".storage"))
+        self.db = hass.config.path(".storage", "oasis_mesh_sequences.sqlite")
         self.lock = asyncio.Lock()
         self.client = None
         self.iv = None
@@ -215,7 +207,7 @@ class Link:
                 messages = commands(state, int(time.time())) * 3
                 src, start = await self.hass.async_add_executor_job(
                     allocate,
-                    self.storage,
+                    self.db,
                     self.mesh.network_id,
                     self.reserved,
                     self.iv,

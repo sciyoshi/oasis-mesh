@@ -5,7 +5,7 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
-COMPONENT = Path("custom_components/oasis")
+COMPONENT = Path("custom_components/oasis_mesh")
 FILES = (
     "__init__.py",
     "api.py",

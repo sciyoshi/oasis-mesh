@@ -1,5 +1,5 @@
 {
-  "domain": "oasis",
+  "domain": "oasis_mesh",
   "name": "Oasis",
   "codeowners": [],
   "config_flow": true,
@@ -7,5 +7,5 @@
   "integration_type": "hub",
   "iot_class": "cloud_polling",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.1.0"
 }
