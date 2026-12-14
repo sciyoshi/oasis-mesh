@@ -1,4 +1,4 @@
-DOMAIN = "oasis_mesh"
+DOMAIN = "oasis"
 POLICIES = {
     "fallback": "Bluetooth first, cloud on link failure",
     "local": "Bluetooth only, no background cloud requests",

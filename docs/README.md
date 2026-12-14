@@ -6,10 +6,10 @@ Home Assistant learns **which lights belong to a home** from Oasis. It learns **
 
 ## From sign-in to a light entity
 
-1. The [config flow](../custom_components/oasis_mesh/config_flow.py) signs in, lists homes with a Mesh configuration and retrieves node details. If several homes qualify, you choose one. Reauthentication and reconfiguration must find that same home.
-2. The [inventory builder](../custom_components/oasis_mesh/inventory.py) reads the home's Mesh database. It selects elements with the Oasis vendor model bound to the application key. A controller can appear in the database without qualifying as a light.
+1. The [config flow](../custom_components/oasis/config_flow.py) signs in, lists homes with a Mesh configuration and retrieves node details. If several homes qualify, you choose one. Reauthentication and reconfiguration must find that same home.
+2. The [inventory builder](../custom_components/oasis/inventory.py) reads the home's Mesh database. It selects elements with the Oasis vendor model bound to the application key. A controller can appear in the database without qualifying as a light.
 3. For each element, it looks up the Mesh name in the device metadata. The RainMaker node ID, serial number or reported Mesh name can identify a cloud device. An ambiguous match or a conflicting node ID leaves the element without a cloud route. Matching never depends on array order or a room's display name.
-4. The [light platform](../custom_components/oasis_mesh/light.py) creates one entity per selected light. It uses room membership to suggest an area. The unique ID for a Mesh light derives from the home ID and Mesh name, so a room rename alone does not change it.
+4. The [light platform](../custom_components/oasis/light.py) creates one entity per selected light. It uses room membership to suggest an area. The unique ID for a Mesh light derives from the home ID and Mesh name, so a room rename alone does not change it.
 
 Home Assistant stores the inventory with the config entry. Startup can create entities before the first cloud poll. Polling refreshes state for known lights. To import membership changes, use **Reconfigure**. The component can also include Wi-Fi-only lights from the selected group once every Mesh light has a cloud match.
 
@@ -25,7 +25,7 @@ The integration checks the writable parameter names in the matched node's device
 
 ## Following a command
 
-Suppose a user selects 50% brightness and 3000 K on a bulb. The [hub](../custom_components/oasis_mesh/__init__.py) serializes commands for that home. Both transports receive the same requested state. The [wire example](protocol.md#worked-example) shows the bytes and JSON.
+Suppose a user selects 50% brightness and 3000 K on a bulb. The [hub](../custom_components/oasis/__init__.py) serializes commands for that home. Both transports receive the same requested state. The [wire example](protocol.md#worked-example) shows the bytes and JSON.
 
 ```mermaid
 flowchart TD
@@ -43,7 +43,7 @@ flowchart TD
 
 A **Home Assistant Bluetooth proxy** extends the host's radio coverage. A **Bluetooth Mesh Proxy** is an Oasis light that accepts a Bluetooth connection and forwards Mesh packets. Home Assistant can reach the latter through a local radio or a connectable Bluetooth proxy. The target address inside the packet determines which light receives the command.
 
-The [transport](../custom_components/oasis_mesh/transport.py) reuses an authenticated connection for up to 25 idle seconds. When connecting, it prefers the target itself if it advertises a matching proxy, then considers signal strength. It can try a second proxy after a failure. Each new connection gets up to eight seconds to connect and authenticate within a 19-second Bluetooth send budget.
+The [transport](../custom_components/oasis/transport.py) reuses an authenticated connection for up to 25 idle seconds. When connecting, it prefers the target itself if it advertises a matching proxy, then considers signal strength. It can try a second proxy after a failure. Each new connection gets up to eight seconds to connect and authenticate within a 19-second Bluetooth send budget.
 
 **A successful write can still leave a lamp unchanged.** The Mesh commands have no application acknowledgment. Default fallback handles a detectable link failure. Mirroring also sends the requested state to RainMaker after a successful local write. If that extra request fails, Home Assistant keeps the local result. When neither route succeeds, the action returns an error.
 

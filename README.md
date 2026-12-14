@@ -12,20 +12,21 @@ Oasis is an unofficial **custom integration** for Mixtiles Oasis lights in Home 
 
 - Set up the lights in the Oasis app first. Have your Oasis email and password ready. Accounts that only use social sign-in are unsupported.
 - For offline control, set up [Home Assistant Bluetooth](https://www.home-assistant.io/integrations/bluetooth/) with a local adapter or a proxy that supports active connections. At least one powered Oasis light that acts as a Mesh proxy must be in range.
-- This version supports homes with one Mesh network key and one application key. The [Oasis Lights for Mac](https://github.com/malpern/oasis-lights-mac) companion integration uses the same internal domain, `oasis_mesh`. Only one can be installed at a time.
+- This version supports homes with one Mesh network key and one application key.
+- Check for an existing `custom_components/oasis` folder before copying files. [Oasis Smart Lights](https://github.com/longweekendprojects/oasis-lights) is a separate cloud integration for the same Mixtiles lights. Both integrations use the `oasis` domain, so only one can be installed at a time. If you have this project's earlier `oasis_mesh` version, follow the [upgrade steps](#updating-an-existing-installation) first.
 
 ### Copy the integration
 
 1. Open the [Home Assistant configuration directory](https://www.home-assistant.io/docs/configuration/#to-find-the-configuration-directory) containing `configuration.yaml`. On Home Assistant OS this is `/config`. For Home Assistant Container, use the host folder mounted at `/config`.
-2. Unzip the versioned archive (for example, `oasis-0.1.0.zip`) on your computer. If you have the source repository, use its root folder instead.
-3. Create `custom_components` in the configuration directory if needed. From the extracted files or source tree, copy the entire `custom_components/oasis_mesh` folder into that directory. Keep the folder name `oasis_mesh`.
+2. Unzip the versioned archive (for example, `oasis-0.2.0.zip`) on your computer. If you have the source repository, use its root folder instead.
+3. Create `custom_components` in the configuration directory if needed. From the extracted files or source tree, copy the entire `custom_components/oasis` folder into that directory. Keep the folder name `oasis`.
 4. Check the layout below, then restart Home Assistant. No YAML changes are required.
 
 ```text
 /config/
 ├── configuration.yaml
 └── custom_components/
-    └── oasis_mesh/
+    └── oasis/
         ├── __init__.py
         ├── manifest.json
         └── … other integration files
@@ -33,7 +34,7 @@ Oasis is an unofficial **custom integration** for Mixtiles Oasis lights in Home 
 
 ### Connect your account and test a light
 
-1. Open **Settings → Devices & services → Add integration** and search for **Oasis**. If it is missing, check the folder layout, restart Home Assistant and refresh the browser. Check **Settings → System → Logs** for `oasis_mesh` errors.
+1. Open **Settings → Devices & services → Add integration** and search for **Oasis**. If it is missing, check the folder layout, restart Home Assistant and refresh the browser. Check **Settings → System → Logs** for `oasis` errors.
 2. Sign in with your Oasis email and password. Select a home if prompted. Oasis creates an individual light entity for each supported light and suggests areas based on your rooms.
 3. Open a light you can see. Toggle power or move the brightness or color temperature slider if available. Confirm the physical light changes, then restore its original setting.
 4. To verify local control, choose **Configure → Bluetooth only** on the Oasis entry and repeat the test. In **Developer tools → States**, select that light and look for `last_transport: bluetooth`. Return to the default policy if you want cloud fallback.
@@ -42,7 +43,14 @@ To operate a room as a unit, create a Home Assistant light group. After adding, 
 
 ### Updating an existing installation
 
-Replace only `custom_components/oasis_mesh` with the new copy and restart Home Assistant. Keep the existing integration entry and [sequence database](#privacy-and-reliability). The display name changed to **Oasis** without changing the internal domain. Existing users can keep their entities and automations.
+**Already using this integration under `oasis`?** Replace `custom_components/oasis` with the updated folder and restart Home Assistant. Keep your existing integration entry.
+
+**Moving from `oasis_mesh` (0.1.0) to `oasis` (0.2.0)** requires a one-time setup. Home Assistant treats the new domain as a different integration.
+
+1. Back up Home Assistant. Record any custom entity IDs, names, areas and delivery settings. Make sure you can sign in to Oasis.
+2. While the old files are still installed, remove the old entry in **Settings → Devices & services**. Move `custom_components/oasis_mesh` outside `custom_components`. Leave the [sequence database](#privacy-and-reliability) in place. The new version reuses it automatically.
+3. [Copy the new folder](#copy-the-integration), restart Home Assistant and [connect your account](#connect-your-account-and-test-a-light). Leave your lights paired in the Oasis app.
+4. Restore your preferred delivery settings, areas and entity IDs. Check dashboards and automations, especially those that reference devices directly. Device IDs may change.
 
 ## Command delivery
 
@@ -62,7 +70,7 @@ The `last_transport` attribute shows how a command was sent. The `mesh_mapped` a
 
 Home Assistant stores your email, a refresh token, Mesh network and application keys, and device mappings in its config entry. The integration does not save your password. Protect the Home Assistant configuration and backups.
 
-Preserve `.storage/oasis_mesh_sequences.sqlite`. The integration reserves sequence numbers before sending. Restoring an older counter or running a cloned controller identity on two hosts can cause lights to reject commands. Removing the integration leaves the lights, room assignments and schedules unchanged.
+Preserve `.storage/oasis_sequences.sqlite` or, on upgraded installations, `.storage/oasis_mesh_sequences.sqlite`. Keep the original file in place and avoid creating a second one. The integration reserves sequence numbers before sending. Restoring an older counter or running a cloned controller identity on two hosts can cause lights to reject commands. Removing the integration leaves the lights, room assignments and schedules unchanged.
 
 ## Documentation
 

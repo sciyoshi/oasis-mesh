@@ -11,12 +11,12 @@ from homeassistant import bootstrap, config_entries, core, loader
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
-from custom_components.oasis_mesh.api import Account, AuthError, CloudError
-from custom_components.oasis_mesh.inventory import discover
-from custom_components.oasis_mesh.mesh import Mesh, commands, mac, power
-from custom_components.oasis_mesh.transport import Link, LinkError, allocate, frames
+from custom_components.oasis.api import Account, AuthError, CloudError
+from custom_components.oasis.inventory import discover
+from custom_components.oasis.mesh import Mesh, commands, mac, power
+from custom_components.oasis.transport import Link, LinkError, allocate, frames
 
-DOMAIN = "oasis_mesh"
+DOMAIN = "oasis"
 
 
 def fixtures():
@@ -103,8 +103,8 @@ async def smoke(path):
         self.refresh = "test-refresh"
 
     with (
-        patch("custom_components.oasis_mesh.async_get_clientsession"),
-        patch("custom_components.oasis_mesh.config_flow.async_get_clientsession"),
+        patch("custom_components.oasis.async_get_clientsession"),
+        patch("custom_components.oasis.config_flow.async_get_clientsession"),
         patch.object(Account, "login", login),
         patch.object(Account, "groups", AsyncMock(return_value=[g])),
         patch.object(Account, "nodes", AsyncMock(return_value=n)),
@@ -121,6 +121,7 @@ async def smoke(path):
         entry = result["result"]
         assert "test-only" not in str(entry.data) and "excluded" not in str(entry.data)
         await hass.async_block_till_done()
+        assert entry.domain == "oasis"
         assert entry.state == config_entries.ConfigEntryState.LOADED
         states = hass.states.async_all("light")
         assert len(states) == 2 and all(s.state == "on" for s in states)
@@ -237,14 +238,25 @@ def test_inventory_join():
 
 
 def test_replay_guard(tmp_path):
-    db = tmp_path / "state.sqlite"
-    source, start = allocate(db, b"network", [[1, 1024]], 2, 3)
+    source, start = allocate(tmp_path, b"network", [[1, 1024]], 2, 3)
     assert source > 1024 and start == 0
-    assert allocate(db, b"network", [], 2, 1) == (source, 3)
+    assert allocate(tmp_path, b"network", [], 2, 1) == (source, 3)
     with pytest.raises(LinkError):
-        allocate(db, b"network", [], 1, 1)
+        allocate(tmp_path, b"network", [], 1, 1)
     with pytest.raises(LinkError):
-        allocate(db, b"network", [[source, source]], 2, 1)
+        allocate(tmp_path, b"network", [[source, source]], 2, 1)
+
+
+def test_sequence_database_upgrade(tmp_path):
+    source, _ = allocate(tmp_path, b"network", [], 2, 3)
+    current = tmp_path / "oasis_sequences.sqlite"
+    legacy = tmp_path / "oasis_mesh_sequences.sqlite"
+    current.rename(legacy)
+    assert allocate(tmp_path, b"network", [], 2, 1) == (source, 3)
+    assert not current.exists()
+    current.touch()
+    with pytest.raises(LinkError):
+        allocate(tmp_path, b"network", [], 2, 1)
 
 
 def test_wire():
@@ -302,14 +314,14 @@ def test_real_sender_fake_bluetooth(tmp_path):
 
     from bleak.exc import BleakError
 
-    from custom_components.oasis_mesh.transport import DATA_IN, PROXY
+    from custom_components.oasis.transport import DATA_IN, PROXY
 
     async def run():
         g, n = fixtures()
         inventory = discover(g, n)
         hass = SimpleNamespace(
             loop=asyncio.get_running_loop(),
-            config=SimpleNamespace(path=lambda *args: tmp_path / "seq"),
+            config=SimpleNamespace(path=lambda *args: tmp_path),
             async_add_executor_job=asyncio.to_thread,
         )
         link = Link(hass, inventory)
@@ -345,15 +357,15 @@ def test_real_sender_fake_bluetooth(tmp_path):
         failed.write_gatt_char.side_effect = BleakError("gone")
         with (
             patch(
-                "custom_components.oasis_mesh.transport.bluetooth.async_discovered_service_info",
+                "custom_components.oasis.transport.bluetooth.async_discovered_service_info",
                 return_value=proxies,
             ),
             patch(
-                "custom_components.oasis_mesh.transport.establish_connection",
+                "custom_components.oasis.transport.establish_connection",
                 AsyncMock(side_effect=[failed, ok]),
             ),
             patch(
-                "custom_components.oasis_mesh.transport.asyncio.sleep",
+                "custom_components.oasis.transport.asyncio.sleep",
                 new_callable=AsyncMock,
             ),
         ):
@@ -374,7 +386,7 @@ def test_real_sender_fake_bluetooth(tmp_path):
 def test_expired_login_and_cloud_failure():
     from types import SimpleNamespace
 
-    from custom_components.oasis_mesh import Hub
+    from custom_components.oasis import Hub
 
     async def run():
         hub = object.__new__(Hub)
