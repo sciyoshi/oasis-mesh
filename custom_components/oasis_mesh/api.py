@@ -38,7 +38,7 @@ class Account:
     async def _request(
         self, method: str, path: str, data: object = None, token: str | None = None
     ) -> object:
-        headers = {"Authorization": token} if token else {}
+        headers = {"Authorization": token} if token is not None and token != "" else {}
         try:
             async with asyncio.timeout(12):
                 async with self.session.request(
@@ -61,9 +61,12 @@ class Account:
             raise CloudError from None
 
     async def login(self, password: str | None = None) -> None:
-        if not password and not self.refresh:
+        if password is not None and password != "":
+            auth = {"password": password}
+        elif self.refresh is not None and self.refresh != "":
+            auth = {"refreshtoken": self.refresh}
+        else:
             raise AuthError
-        auth = {"password": password} if password else {"refreshtoken": self.refresh}
         result = await self._request(
             "POST", "/login2", {"user_name": self.email, **auth}
         )

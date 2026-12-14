@@ -45,8 +45,14 @@ def allocate(
             if not 1 <= low <= high <= 0x7FFF:
                 raise LinkError
             used.update(range(low, high + 1))
-        if row:
+        if row is not None:
             src, last, start = row
+            if not (
+                isinstance(src, int)
+                and isinstance(last, int)
+                and isinstance(start, int)
+            ):
+                raise LinkError("Invalid stored Mesh sequence state")
             if src in used or not 1 <= src <= 0x7FFF or iv < last:
                 raise LinkError
         else:
@@ -83,7 +89,7 @@ class Link:
             bytes.fromhex(inventory["net"]), bytes.fromhex(inventory["app"])
         )
         self.reserved = inventory["reserved"]
-        self.names = {x["name"] for x in inventory["lights"] if x["name"]}
+        self.names = {x["name"] for x in inventory["lights"] if x["name"] is not None}
         self.db = hass.config.path(".storage", "oasis_mesh_sequences.sqlite")
         self.lock = asyncio.Lock()
         self.client: BleakClient | None = None
@@ -128,7 +134,7 @@ class Link:
                 await self.disconnect()
 
     async def connect(self, info: bluetooth.BluetoothServiceInfoBleak) -> None:
-        ready: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+        ready = asyncio.Future[int]()
         partial: bytes | None = None
 
         def notify(_: BleakGATTCharacteristic, value: bytearray) -> None:
@@ -166,7 +172,7 @@ class Link:
 
     async def send(self, lamp: Lamp, state: LightState) -> None:
         dest = lamp["address"]
-        if not dest:
+        if dest is None or dest == 0:
             raise LinkError
         async with self.lock:
             if self.closed:

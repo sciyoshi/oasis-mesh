@@ -31,13 +31,17 @@ def homes(groups: list[RawRecord]) -> dict[str, RawRecord]:
 
 
 def node_id(node: RawRecord) -> str | None:
-    return node.get("id") or node.get("node_id")
+    for field in ("id", "node_id"):
+        value = node.get(field)
+        if isinstance(value, str) and value:
+            return value
+    return None
 
 
 def cloud_lights(nodes: list[RawRecord]) -> Iterator[CloudLight]:
     for node in nodes:
         identity = node_id(node)
-        if not identity:
+        if identity is None:
             continue
         config = node.get("config") or {}
         info = config.get("info") or {}
@@ -97,7 +101,7 @@ def discover(group: RawRecord, nodes: list[RawRecord]) -> Inventory:
             if key and label:
                 rooms[key] = label
         for key in members(r):
-            node_rooms[key] = label
+            node_rooms[key] = label or None
     group_rooms = {
         addr(g["address"]): rooms.get(g.get("name")) for g in db.get("groups", [])
     }
@@ -142,14 +146,14 @@ def discover(group: RawRecord, nodes: list[RawRecord]) -> Inventory:
                 if record and md.get("nodeId") and md["nodeId"] != record["node"]:
                     record = None
                 room = rooms.get(md.get("roomId"))
-                if not room and record:
+                if room is None and record is not None:
                     room = node_rooms.get(record["node"])
-                if not room:
+                if room is None:
                     room = next(
                         (
                             group_rooms[addr(g)]
                             for g in m.get("subscribe", [])
-                            if group_rooms.get(addr(g))
+                            if group_rooms.get(addr(g)) is not None
                         ),
                         None,
                     )
@@ -199,7 +203,7 @@ def light(
         if "a60" in model.lower()
         else "Light"
     )
-    if name and dest:
+    if name is not None and dest is not None:
         identity = [home, name, None]
         label = f"{room or 'Oasis'} {title} {dest:04X}"
     elif record:

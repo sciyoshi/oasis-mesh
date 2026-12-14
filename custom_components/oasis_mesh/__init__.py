@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from datetime import timedelta
+from typing import override
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -60,12 +61,17 @@ class Hub(DataUpdateCoordinator[dict[str, Report]]):
             self.expired = True
             self.entry.async_start_reauth(self.hass)
 
+    @override
     async def _async_update_data(self) -> dict[str, Report]:
         if self.policy == "local" or self.expired:
             return {}
         started = time.monotonic()
         try:
-            nodes = {key: n for n in await self.api.nodes() if (key := node_id(n))}
+            nodes = {
+                key: n
+                for n in await self.api.nodes()
+                if (key := node_id(n)) is not None
+            }
         except AuthError:
             self.reauth()
             return {}
@@ -76,7 +82,7 @@ class Hub(DataUpdateCoordinator[dict[str, Report]]):
             if "node" not in lamp or "keys" not in lamp or "device" not in lamp:
                 continue
             node = nodes.get(lamp["node"])
-            if not node or started - self.sent.get(lamp["uid"], -100) < 20:
+            if node is None or started - self.sent.get(lamp["uid"], -100) < 20:
                 continue
             connectivity = (node.get("status") or {}).get("connectivity") or {}
             if connectivity.get("connected") is False:
@@ -138,7 +144,7 @@ class Hub(DataUpdateCoordinator[dict[str, Report]]):
                         "No Bluetooth route or matching Wi-Fi fallback for this light."
                     )
             self.sent[lamp["uid"]] = time.monotonic()
-            if lamp["address"]:
+            if lamp["address"] is not None:
                 self.data.pop(lamp["uid"], None)
             else:
                 self.data[lamp["uid"]] = state

@@ -2,8 +2,10 @@
 
 import asyncio
 import json
+import sqlite3
 import tempfile
 from collections.abc import Callable
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -16,7 +18,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.setup import async_setup_component
 
 from custom_components.oasis_mesh.api import Account, AuthError, CloudError
-from custom_components.oasis_mesh.inventory import discover
+from custom_components.oasis_mesh.inventory import discover, node_id
 from custom_components.oasis_mesh.mesh import Mesh, commands, mac, power
 from custom_components.oasis_mesh.models import RawRecord
 from custom_components.oasis_mesh.transport import Link, LinkError, allocate, frames
@@ -133,11 +135,13 @@ async def smoke(path: Path) -> None:
         )
         assert result["type"] == "create_entry"
         entry = result["result"]
-        assert "test-only" not in str(entry.data) and "excluded" not in str(entry.data)
+        assert "test-only" not in str(entry.data)
+        assert "excluded" not in str(entry.data)
         await hass.async_block_till_done()
         assert entry.state == config_entries.ConfigEntryState.LOADED
         states = hass.states.async_all("light")
-        assert len(states) == 3 and all(s.state == "on" for s in states)
+        assert len(states) == 3
+        assert all(s.state == "on" for s in states)
         desk = next(s for s in states if not s.attributes["mesh_mapped"])
         assert desk.attributes["brightness"] == 65
         for light in states:
@@ -254,12 +258,20 @@ def test_ha() -> None:
         asyncio.run(smoke(path))
 
 
+def test_node_id_requires_nonempty_string() -> None:
+    assert node_id({"id": 123}) is None
+    assert node_id({"id": "", "node_id": "fallback"}) == "fallback"
+    assert node_id({"id": "primary", "node_id": "fallback"}) == "primary"
+
+
 def test_inventory_join() -> None:
     g, n = fixtures()
     data = discover(g, n)
     a, b = data["lights"]
-    assert a["node"] == "node1" and b["node"] == "node2"
-    assert a["room"] == "Den" and a["address"] == 1
+    assert a["node"] == "node1"
+    assert b["node"] == "node2"
+    assert a["room"] == "Den"
+    assert a["address"] == 1
     assert a["uid"] == discover(g, n[::-1])["lights"][0]["uid"]
     n[0]["params"]["Light"]["Serial Number"] = "serial1"
     assert "node" not in discover(g, n)["lights"][0]
@@ -268,12 +280,23 @@ def test_inventory_join() -> None:
 def test_replay_guard(tmp_path: Path) -> None:
     db = tmp_path / "state.sqlite"
     source, start = allocate(db, b"network", [[1, 1024]], 2, 3)
-    assert source > 1024 and start == 0
+    assert source > 1024
+    assert start == 0
     assert allocate(db, b"network", [], 2, 1) == (source, 3)
     with pytest.raises(LinkError):
         allocate(db, b"network", [], 1, 1)
     with pytest.raises(LinkError):
         allocate(db, b"network", [[source, source]], 2, 1)
+
+
+def test_invalid_sequence_record(tmp_path: Path) -> None:
+    db = tmp_path / "state.sqlite"
+    allocate(db, b"network", [], 2, 1)
+    with closing(sqlite3.connect(db)) as connection:
+        connection.execute("UPDATE state SET seq = NULL")
+        connection.commit()
+    with pytest.raises(LinkError, match="Invalid stored Mesh sequence state"):
+        allocate(db, b"network", [], 2, 1)
 
 
 def test_wire() -> None:
@@ -404,7 +427,8 @@ def test_real_sender_fake_bluetooth(tmp_path: Path) -> None:
             failed.disconnect.assert_awaited_once()
             assert ok.write_gatt_char.await_count == 6
             for call in ok.write_gatt_char.await_args_list:
-                assert call.args[0] == DATA_IN and call.kwargs["response"] is False
+                assert call.args[0] == DATA_IN
+                assert call.kwargs["response"] is False
             await link.send(target, {"power": False})
             assert ok.write_gatt_char.await_count == 12
             await link.close()

@@ -1,5 +1,7 @@
 """A separate light per vendor-model element or explicitly associated cloud light."""
 
+from typing import override
+
 from homeassistant.components.light import (
     ATTR_BRIGHTNESS,
     ATTR_COLOR_TEMP_KELVIN,
@@ -63,6 +65,7 @@ class OasisLight(LightEntity, RestoreEntity):
             "mesh_mapped": bool(lamp["address"]),
         }
 
+    @override
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
         last = await self.async_get_last_state()
@@ -107,11 +110,13 @@ class OasisLight(LightEntity, RestoreEntity):
         self.apply(state, True)
         self.async_write_ha_state()
 
+    @override
     async def async_turn_on(self, **kwargs: int) -> None:
         state: LightState = {"power": True}
         if ATTR_BRIGHTNESS in kwargs:
             if not kwargs[ATTR_BRIGHTNESS]:
-                return await self.async_turn_off()
+                await self.async_turn_off()
+                return
             state["brightness"] = max(
                 1, min(100, round(kwargs[ATTR_BRIGHTNESS] * 100 / 255))
             )
@@ -121,5 +126,6 @@ class OasisLight(LightEntity, RestoreEntity):
             )
         await self._send(state)
 
+    @override
     async def async_turn_off(self, **kwargs: object) -> None:
         await self._send({"power": False})

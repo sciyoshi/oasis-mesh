@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import hashlib
 from importlib.util import find_spec
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
 from homeassistant import config_entries
-from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .api import Account, AuthError, CloudError
 from .const import DOMAIN, POLICIES
 from .inventory import discover, homes
-from .models import RawRecord
+
+if TYPE_CHECKING:
+    from homeassistant.config_entries import ConfigEntry, ConfigFlowResult
+
+    from .models import RawRecord
 
 if TYPE_CHECKING or find_spec("probatio") is not None:
     import probatio as vol
@@ -32,6 +35,7 @@ class OasisFlow(config_entries.ConfigFlow, domain=DOMAIN):
     login: dict[str, str | None]
 
     @staticmethod
+    @override
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> Options:
         return Options()
@@ -46,6 +50,7 @@ class OasisFlow(config_entries.ConfigFlow, domain=DOMAIN):
         self.previous = self._get_reconfigure_entry()
         return await self.async_step_user(user_input)
 
+    @override
     async def async_step_user(
         self, user_input: RawRecord | None = None
     ) -> ConfigFlowResult:

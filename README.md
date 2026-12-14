@@ -91,7 +91,7 @@ uv run pytest
 uv run python build_ha.py
 ```
 
-Ruff checks formatting, imports and function annotations. Use `uv run ruff format` to apply formatting. ty checks the integration, tests and build script, and treats warnings as failures. Commit `uv.lock` alongside dependency changes in `pyproject.toml`.
+Ruff checks formatting, imports, annotations, async code, exception handling, datetime usage and pytest conventions. Use `uv run ruff format` to apply formatting. ty runs every rule at error severity across the integration, tests and build script. Run `uv run ty check` to use these settings. Commit `uv.lock` alongside dependency changes in `pyproject.toml`.
 
 On NixOS with the default stub loader, the Linux wheels for Ruff and ty may need a local interpreter path. If either tool fails to start, run the following after syncing the environment. This changes only the executables in `.venv`.
 
