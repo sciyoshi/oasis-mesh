@@ -4,6 +4,12 @@ Oasis is an unofficial **custom integration** for Mixtiles Oasis lights in Home 
 
 **Setup requires internet access.** Once configured, Home Assistant can restart and control lights over Bluetooth while offline. The optional Wi-Fi fallback uses Oasis's RainMaker cloud and requires internet access.
 
+### How does this compare with oasis-lights?
+
+[longweekendprojects/oasis-lights](https://github.com/longweekendprojects/oasis-lights) controls the same Mixtiles lights through the ESP RainMaker cloud. It requires internet access for commands and offers no local Bluetooth control. Its RainMaker client informed our cloud implementation.
+
+This integration tries Bluetooth Low Energy (BLE) Mesh first. By default, it falls back to RainMaker when the Bluetooth connection or write fails. Choose **Bluetooth only** to keep commands local and disable background cloud polling.
+
 ## Installation
 
 **Install manually.** Oasis runs inside Home Assistant. You don't need HACS, an add-on, an Android emulator or a separate bridge service. This version is distributed as source or a ZIP. It has no published HACS listing or verified [HACS custom repository](https://www.hacs.xyz/docs/faq/custom_repositories/).
@@ -17,7 +23,7 @@ Oasis is an unofficial **custom integration** for Mixtiles Oasis lights in Home 
 ### Copy the integration
 
 1. Open the [Home Assistant configuration directory](https://www.home-assistant.io/docs/configuration/#to-find-the-configuration-directory) containing `configuration.yaml`. On Home Assistant OS this is `/config`. For Home Assistant Container, use the host folder mounted at `/config`.
-2. Unzip the versioned archive (for example, `oasis-0.1.0.zip`) on your computer. If you have the source repository, use its root folder instead.
+2. [Download the source ZIP](https://github.com/sciyoshi/oasis-mesh/archive/refs/heads/main.zip) and extract it on your computer. Open the extracted `oasis-mesh-main` folder. If you already have a versioned ZIP such as `oasis-0.1.0.zip`, extract it and open its root folder instead.
 3. Create `custom_components` in the configuration directory if needed. From the extracted files or source tree, copy the entire `custom_components/oasis_mesh` folder into that directory. Keep the folder name `oasis_mesh`.
 4. Check the layout below, then restart Home Assistant. No YAML changes are required.
 
